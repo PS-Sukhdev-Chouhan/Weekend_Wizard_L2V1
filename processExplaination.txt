@@ -1,0 +1,414 @@
+I’ll inspect the project structure and trace `server_fun.py` through its imports, configuration, and call flow, then explain the architecture in plain language.
+
+Ran terminal command: Get-ChildItem -Force; Write-Output '--- files ---'; rg --files -g '"'!__pycache__'"' -g '"'!*.pyc'"'; Write-Output '--- server_fun.py ---'; Get-Content -LiteralPath 'server_fun.py'
+
+Ran terminal command: Write-Output '--- README.md ---'; Get-Content -LiteralPath 'README.md'; Write-Output '--- agent_fun.py ---'; Get-Content -LiteralPath 'agent_fun.py'; Write-Output '--- git status ---'; git status --short
+
+
+
+The project is intentionally small: one MCP tool server, one Ollama-driven client, and a README. I’ve traced the full request lifecycle; I’m now mapping the explanation to specific code locations and calling out architectural limitations that matter in practice.
+
+Ran terminal command: $n=0; Get-Content -LiteralPath '"'server_fun.py' | ForEach-Object { "'$n++; '"'{0,4}: {1}' -f "'$n,$_ }; Write-Output '"'---'; "'$n=0; Get-Content -LiteralPath '"'agent_fun.py' | ForEach-Object { "'$n++; '"'{0,4}: {1}' -f "'$n,$_ }; Write-Output '"'---'; "'$n=0; Get-Content -LiteralPath '"'README.md' | ForEach-Object { "'$n++; '"'{0,4}: {1}' -f "'$n,$_ }
+
+
+
+## What this project is
+
+Weekend Wizard is a local AI assistant built from two cooperating processes:
+
+1. An Ollama-powered agent client in `agent_fun.py`.
+2. An MCP tool server in `server_fun.py`.
+
+The AI does not directly access weather, books, jokes, or dog images. Instead, it decides which MCP tool to call, and the MCP server performs the external API request.
+
+The project’s intended behavior is documented in `README.md`.
+
+## Architecture
+
+```text
+User
+  │
+  ▼
+agent_fun.py
+  │
+  ├── Sends prompt to local Ollama/Mistral model
+  │
+  ├── Model returns JSON tool decision
+  │       {"action": "get_weather", "args": {...}}
+  │
+  ├── Calls server_fun.py through MCP over stdin/stdout
+  │
+  ├── Receives external API result
+  │
+  ├── Adds result to the model conversation
+  │
+  └── Prints final answer
+          │
+          ▼
+     User sees response
+```
+
+There is no web server, database, authentication system, or persistent memory.
+
+## What `server_fun.py` does
+
+This file is an MCP server. It creates a server named `FunTools` at `server_fun.py:6`:
+
+```python
+mcp = MCPServer("FunTools")
+```
+
+Every function decorated with `@mcp.tool()` becomes discoverable and callable by an MCP client.
+
+### 1. Weather tool
+
+`get_weather` accepts latitude and longitude.
+
+It sends a request to Open-Meteo with:
+
+- Temperature
+- Weather code
+- Wind speed
+- Automatically detected timezone
+
+The request is made at `server_fun.py:19`. The 20-second timeout prevents the process from waiting forever, and `raise_for_status()` turns HTTP errors into Python exceptions.
+
+It returns only the API’s `"current"` weather object.
+
+### 2. Book recommendation tool
+
+`book_recs` searches Open Library using a topic and result limit.
+
+The raw API response is simplified into a smaller structure containing:
+
+- Book title
+- First author
+- First publication year
+- Open Library work key
+
+This transformation happens at `server_fun.py:31`.
+
+### 3. Joke tool
+
+`random_joke` calls JokeAPI with:
+
+- Single-line jokes only
+- Safe mode enabled
+
+It returns a normalized response such as:
+
+```json
+{"joke": "Example joke"}
+```
+
+### 4. Random dog image tool
+
+`random_dog` calls Dog CEO and returns the API response directly.
+
+Typically, that response contains:
+
+```json
+{
+  "message": "https://...",
+  "status": "success"
+}
+```
+
+The image is not downloaded; only its URL is returned.
+
+### 5. Trivia tool
+
+`trivia` requests one multiple-choice question from Open Trivia DB.
+
+It:
+
+1. Checks whether a question was returned.
+2. Decodes HTML entities using `html.unescape`.
+3. Returns the question, correct answer, and incorrect answers.
+
+The HTML cleanup happens at `server_fun.py:67`.
+
+One design detail: the correct answer is returned to the agent, so this tool is suitable for generating trivia content, but not for directly showing an answer-hidden quiz.
+
+## How the MCP server starts
+
+At `server_fun.py:72`, the server starts only when the file is run directly:
+
+```python
+if __name__ == "__main__":
+    mcp.run()
+```
+
+`mcp.run()` uses standard input/output communication. Therefore, `server_fun.py` is not an HTTP API and should not be opened in a browser.
+
+## What `agent_fun.py` does
+
+The client starts `server_fun.py` as a child process using the same Python interpreter at `agent_fun.py:67`.
+
+It then:
+
+1. Creates an MCP client session.
+2. Initializes the session.
+3. Discovers available tools.
+4. Builds a tool list for the model.
+5. Reads user input.
+6. Sends the request to Ollama.
+7. Executes requested MCP tools.
+8. Feeds tool results back into Ollama.
+9. Prints the final answer.
+
+The model is instructed to return either a tool request:
+
+```json
+{"action":"tool_name","args":{}}
+```
+
+or a final response:
+
+```json
+{"action":"final","answer":"..."}
+```
+
+This instruction is defined at `agent_fun.py:16`.
+
+## The agent decision loop
+
+For each user request, the client allows up to eight reasoning/tool steps at `agent_fun.py:99`.
+
+For example, a user may ask for:
+
+> Plan a Saturday with weather, books, a joke, and a dog picture.
+
+The model may perform this sequence:
+
+```text
+get_weather(...)
+book_recs(...)
+random_joke()
+random_dog()
+final answer
+```
+
+After each tool call, the result is appended to the current conversation at `agent_fun.py:137`, allowing the model to decide what to do next.
+
+Each user request starts with fresh history at `agent_fun.py:96`. This prevents old requests from consuming the model’s context.
+
+## JSON handling
+
+Because local language models sometimes return Markdown or extra prose, `parse_json_response` attempts to:
+
+- Remove Markdown code fences.
+- Parse normal JSON.
+- Find JSON embedded inside extra text.
+- Reject non-object responses.
+
+If parsing fails, `llm_json` asks Ollama to repair the response and return valid JSON.
+
+## Reflection step
+
+After the model produces a final answer, the client performs a second Ollama call at `agent_fun.py:109`.
+
+That second call checks for obvious factual or formatting errors. If it replies with anything other than `"looks good"`, the original answer is replaced with the correction.
+
+This is a lightweight review pass, not a guaranteed fact-checking system.
+
+## Important technical characteristics
+
+- All external APIs are free and require no API keys.
+- Network calls are synchronous inside the MCP server.
+- Every request has a 20-second timeout.
+- HTTP failures propagate as exceptions.
+- There is no retry mechanism.
+- There is no caching.
+- There is no persistent conversation memory.
+- The model is hard-coded to `mistral:7b`.
+- The agent trusts the model’s requested tool arguments.
+- The MCP server exposes tools dynamically through its function decorators.
+- The server can be reused by other MCP clients, not only this Ollama client.
+
+One small cleanup opportunity: `Optional` is imported in `server_fun.py:3` but is not used.
+
+In summary, this is a compact tool-using AI architecture: Ollama provides reasoning and planning, MCP provides a standardized tool interface, and `server_fun.py` acts as the integration layer for public APIs.
+---------------------------------------------------------------------------------------------
+
+### 1. Who is the client?
+
+The client is `agent_fun.py`.
+
+It is called a client because it connects to and uses the MCP server:
+
+```python
+session = await exit_stack.enter_async_context(ClientSession(r_in, w_out))
+```
+
+The server is `server_fun.py`. The client starts that server as a child process using MCP over standard input/output at `agent_fun.py:70`.
+
+So:
+
+```text
+agent_fun.py  = MCP client + AI controller
+server_fun.py = MCP server + external API tools
+```
+
+### 2. What is the model name?
+
+The model name is `mistral:7b`.
+
+It is used through Ollama at `agent_fun.py:52`:
+
+```python
+resp = chat(model="mistral:7b", ...)
+```
+
+The same model is also used for the final reflection/checking step at `agent_fun.py:109`.
+
+Ollama must already be installed and the model must be available locally:
+
+```powershell
+ollama pull mistral:7b
+```
+
+### 3. Is user input already present, or does the user enter it in the terminal?
+
+The user enters it interactively in the terminal.
+
+The code pauses at `agent_fun.py:92`:
+
+```python
+user = input("\nYou: ").strip()
+```
+
+When the program runs, it displays:
+
+```text
+You:
+```
+
+The user then types something such as:
+
+```text
+Plan a cozy Saturday in New York. Include weather, books, a joke, and a dog picture.
+```
+
+That text is stored in the variable `user`.
+
+The program then creates the conversation history:
+
+```python
+history = base_history + [{"role": "user", "content": user}]
+```
+
+This occurs at `agent_fun.py:96`.
+
+The user input is not hard-coded into the program. The README only provides an example prompt at `README.md:36`.
+
+### 4. What does “Executes requested MCP tools” mean?
+
+The model does not directly call Python functions. It first returns a JSON decision describing which tool it wants to use.
+
+For example, Ollama may return:
+
+```json
+{
+  "action": "get_weather",
+  "args": {
+    "latitude": 40.7128,
+    "longitude": -74.0060
+  }
+}
+```
+
+The client processes that decision at `agent_fun.py:128`:
+
+```python
+tname = decision.get("action")
+args = decision.get("args", {})
+```
+
+It then checks whether the requested tool exists:
+
+```python
+if tname not in tool_index:
+```
+
+The available tools were discovered from the MCP server earlier at `agent_fun.py:77`:
+
+```python
+tools = (await session.list_tools()).tools
+```
+
+If the tool exists, the client sends the tool name and arguments to the MCP server:
+
+```python
+result = await session.call_tool(tname, args)
+```
+
+This happens at `agent_fun.py:137`.
+
+For example:
+
+```text
+agent_fun.py
+  │
+  ├── Requests get_weather with latitude/longitude
+  │
+  ▼
+server_fun.py
+  │
+  ├── Runs get_weather()
+  ├── Calls the Open-Meteo API
+  └── Returns weather data
+  │
+  ▼
+agent_fun.py
+  │
+  └── Gives weather result back to Ollama
+```
+
+The returned tool result is extracted here:
+
+```python
+payload = result.content[0].text
+```
+
+Then it is added to the model’s conversation:
+
+```python
+history.append({
+    "role": "user",
+    "content": f"Tool result from {tname}: {payload}\n"
+               "Choose the next required tool or return the final answer.",
+})
+```
+
+This is at `agent_fun.py:139`.
+
+The model can then:
+
+- Call another tool.
+- Call the same tool again.
+- Produce a final answer.
+
+For example:
+
+```text
+User request
+   ↓
+Ollama chooses get_weather
+   ↓
+MCP calls server_fun.py
+   ↓
+server_fun.py calls Open-Meteo
+   ↓
+Weather result returns to agent_fun.py
+   ↓
+Ollama chooses book_recs
+   ↓
+MCP calls server_fun.py
+   ↓
+Book results return
+   ↓
+Ollama produces final response
+```
+
+The loop allows a maximum of eight tool/AI steps at `agent_fun.py:99` to prevent the agent from running indefinitely.

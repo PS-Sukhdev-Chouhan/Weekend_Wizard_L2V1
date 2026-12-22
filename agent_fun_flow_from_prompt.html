@@ -1,0 +1,403 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Weekend Wizard: agent_fun.py Code Flow</title>
+<style>
+  :root {
+    --bg: #f6f7fb; --card: #fff; --ink: #1f2330; --muted: #5b6275;
+    --accent: #5b4bdb; --accent-soft: #ece9ff; --green: #1d8f5a; --orange: #c46a12;
+    --code-bg: #0f1424; --code-ink: #e6e9f5; --border: #e2e5ee;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; font-family: "Segoe UI", system-ui, Roboto, Arial, sans-serif;
+         background: var(--bg); color: var(--ink); line-height: 1.6; }
+  header { background: linear-gradient(135deg, #5b4bdb, #8a5cf6); color: #fff;
+           padding: 56px 24px 48px; text-align: center; }
+  header h1 { margin: 0 0 10px; font-size: 2.1rem; }
+  header p { margin: 0 auto; max-width: 720px; opacity: .95; }
+  main { max-width: 960px; margin: -28px auto 60px; padding: 0 20px; }
+  section.card { background: var(--card); border: 1px solid var(--border); border-radius: 14px;
+                 padding: 26px 30px; margin-bottom: 24px; box-shadow: 0 4px 16px rgba(31,35,48,.05); }
+  h2 { margin: 0 0 12px; font-size: 1.4rem; display: flex; align-items: center; gap: 12px; }
+  h3 { margin: 20px 0 8px; font-size: 1.05rem; color: var(--accent); }
+  .step-no { display: inline-flex; align-items: center; justify-content: center; min-width: 38px;
+             height: 38px; border-radius: 50%; background: var(--accent); color: #fff; font-weight: 700; }
+  p { margin: 8px 0 12px; }
+  ul, ol { padding-left: 22px; margin: 8px 0 14px; }
+  li { margin-bottom: 6px; }
+  .where { display: inline-block; background: var(--accent-soft); color: var(--accent);
+           font-family: Consolas, "Courier New", monospace; font-size: .85rem;
+           padding: 3px 10px; border-radius: 999px; margin-bottom: 10px; }
+  pre { background: var(--code-bg); color: var(--code-ink); border-radius: 10px; padding: 16px 18px;
+        overflow-x: auto; font-family: Consolas, "Cascadia Code", "Courier New", monospace;
+        font-size: .9rem; line-height: 1.5; margin: 10px 0 16px; white-space: pre; }
+  code { font-family: Consolas, "Courier New", monospace; background: #eef0f7;
+         padding: 1px 6px; border-radius: 5px; font-size: .92em; }
+  pre code { background: none; padding: 0; font-size: inherit; }
+  .note, .tip, .warn { border-left: 4px solid var(--accent); background: var(--accent-soft);
+                       padding: 12px 16px; border-radius: 8px; margin: 14px 0; }
+  .warn { border-color: var(--orange); background: #fff3e6; }
+  .tip { border-color: var(--green); background: #e7f7ee; }
+  .diagram { background: var(--code-bg); color: var(--code-ink); border-radius: 10px; padding: 18px 20px;
+             font-family: Consolas, "Courier New", monospace; font-size: .9rem; white-space: pre; overflow-x: auto; }
+  .two-col { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+  .mini { border: 1px solid var(--border); border-radius: 10px; padding: 14px 16px; }
+  .mini h4 { margin: 0 0 6px; color: var(--accent); }
+  table { width: 100%; border-collapse: collapse; margin: 10px 0 14px; font-size: .95rem; }
+  th, td { text-align: left; padding: 9px 12px; border-bottom: 1px solid var(--border); vertical-align: top; }
+  th { background: #f1f2f8; }
+  .timeline { list-style: none; padding: 0; margin: 0; }
+  .timeline li { padding: 10px 14px; border-radius: 8px; margin-bottom: 8px;
+                 background: #f8f9fc; border: 1px solid var(--border); }
+  footer { text-align: center; color: var(--muted); font-size: .9rem; padding: 0 20px 40px; }
+  @media (max-width: 720px) {
+    .two-col { grid-template-columns: 1fr; }
+    header h1 { font-size: 1.6rem; }
+    section.card { padding: 22px 18px; }
+  }
+</style>
+</head>
+<body>
+
+<header>
+  <h1>Weekend Wizard: agent_fun.py Code Flow</h1>
+  <p>Starting from <code style="background:none;color:#fff">python agent_fun.py</code>, this walkthrough follows the real execution path, shows the code for each step, and explains why it works.</p>
+</header>
+
+<main>
+
+<!-- ============ OVERVIEW ============ -->
+<section class="card">
+  <h2>Overview</h2>
+  <p>Weekend Wizard is a terminal chat agent made of two Python programs:</p>
+  <ul>
+    <li><strong>agent_fun.py</strong> is the MCP <em>client</em> and controller. It reads your questions, asks the local Ollama model (<code>mistral:7b</code>) for a decision, and runs the tools the model picks.</li>
+    <li><strong>server_fun.py</strong> is the MCP <em>server</em>. It defines five tools that call free public APIs.</li>
+  </ul>
+  <div class="diagram">You (terminal)
+   │
+   ▼
+agent_fun.py ──► Ollama (mistral:7b): "tool call" or "final answer" as JSON
+   │
+   └── MCP over stdin/stdout ──► server_fun.py ──► Open-Meteo, Open Library, JokeAPI, Dog CEO, Open Trivia DB</div>
+  <div class="note"><strong>Key idea:</strong> the model never calls an API itself. It returns JSON naming a tool, and the client forwards that request to the MCP server, which performs the call.</div>
+</section>
+
+<!-- ============ STEP 1 ============ -->
+<section class="card">
+  <h2><span class="step-no">1</span> Run the program</h2>
+  <span class="where">agent_fun.py:149-150</span>
+  <p>From the project folder, run <code>python agent_fun.py</code>. Python executes the module-level code, and the <code>__main__</code> guard starts the async event loop with <code>main()</code>.</p>
+  <pre class="src">if __name__ == "__main__":
+    asyncio.run(main())</pre>
+</section>
+
+<!-- ============ STEP 2 ============ -->
+<section class="card">
+  <h2><span class="step-no">2</span> Imports and configuration</h2>
+  <span class="where">agent_fun.py:2-22</span>
+  <h3>Libraries</h3>
+  <pre class="src">import asyncio, json, sys
+from typing import Dict, Any, List
+from contextlib import AsyncExitStack
+
+from mcp import ClientSession, StdioServerParameters
+from mcp.client.stdio import stdio_client
+from ollama import chat  # pip install ollama</pre>
+  <p>The MCP imports provide the client session and the stdio transport. <code>chat</code> is the Ollama client call. <code>AsyncExitStack</code> is used later to shut everything down reliably.</p>
+
+  <h3>Model options</h3>
+  <pre class="src">MODEL_OPTIONS = {
+    "temperature": 0.1,
+    "repeat_penalty": 1.15,
+    "num_predict": 256,
+}</pre>
+  <p>A low temperature makes the output more predictable, which matters when the model must emit strict JSON. <code>num_predict</code> caps the reply length at 256 tokens.</p>
+
+  <h3>System prompt</h3>
+  <pre class="src">SYSTEM = (
+    "You are a cheerful weekend helper. You can call MCP tools.\n"
+    "Decide step-by-step (ReAct). If you need a tool, output ONLY one valid JSON object:\n"
+    '{"action":"tool_name","args":{}}\n'
+    "If you can answer, output ONLY JSON:\n"
+    '{"action":"final","answer":"..."}'
+)</pre>
+  <p>The prompt defines the two JSON shapes the controller understands: a tool request and a final answer.</p>
+</section>
+
+<!-- ============ STEP 3 ============ -->
+<section class="card">
+  <h2><span class="step-no">3</span> Start the tool server as a child process</h2>
+  <span class="where">agent_fun.py:67-75</span>
+  <p>Inside <code>main()</code>, the client launches <code>server_fun.py</code> as a subprocess and connects to it over standard input and output. There is no port or web server.</p>
+  <pre class="src">async def main():
+    server_path = sys.argv[1] if len(sys.argv) > 1 else "server_fun.py"
+    exit_stack = AsyncExitStack()
+    stdio = await exit_stack.enter_async_context(
+        stdio_client(StdioServerParameters(command=sys.executable, args=[server_path]))
+    )
+    r_in, w_out = stdio
+    session = await exit_stack.enter_async_context(ClientSession(r_in, w_out))
+    await session.initialize()</pre>
+  <ul>
+    <li><code>sys.executable</code> is the interpreter running this script, so the server uses the same environment.</li>
+    <li><code>stdio_client</code> starts the server and returns its input and output streams.</li>
+    <li><code>ClientSession</code> speaks MCP over those streams. <code>initialize()</code> performs the handshake.</li>
+  </ul>
+  <p>On the server side, the file serves requests only when run directly:</p>
+  <pre class="src">if __name__ == "__main__":
+    mcp.run()  # stdio server</pre>
+  <p class="where" style="display:inline-block">server_fun.py:72-73</p>
+</section>
+
+<!-- ============ STEP 4 ============ -->
+<section class="card">
+  <h2><span class="step-no">4</span> Discover the tools</h2>
+  <span class="where">agent_fun.py:77-89 &nbsp;|&nbsp; server_fun.py:6, 9-10</span>
+  <p>On the server, each function decorated with <code>@mcp.tool()</code> becomes an MCP tool. The first one is the weather tool:</p>
+  <pre class="src">mcp = MCPServer("FunTools")
+
+@mcp.tool()
+def get_weather(latitude: float, longitude: float) -> Dict[str, Any]:
+    """Current weather at coordinates via Open-Meteo."""</pre>
+  <p>The client asks the server for its tool list, indexes it by name, and writes the tool names and descriptions into the system prompt:</p>
+  <pre class="src">tools = (await session.list_tools()).tools
+tool_index = {t.name: t for t in tools}
+print("Connected tools:", list(tool_index.keys()))
+
+tool_help = "\n".join(
+    f"- {tool.name}: {tool.description or 'No description'}"
+    for tool in tools
+)
+base_history = [{
+    "role": "system",
+    "content": SYSTEM +
+               "\nAvailable tools (use these exact names only):\n" + tool_help,
+}]</pre>
+  <div class="tip">The model learns the exact tool names from its system prompt. <code>tool_index</code> is used later to reject any name that does not exist.</div>
+</section>
+
+<!-- ============ STEP 5 ============ -->
+<section class="card">
+  <h2><span class="step-no">5</span> Read your question</h2>
+  <span class="where">agent_fun.py:91-93</span>
+  <pre class="src">while True:
+    user = input("\nYou: ").strip()
+    if not user or user.lower() in {"exit","quit"}: break</pre>
+  <p>The program waits at <code>You:</code>. An empty line, <code>exit</code>, or <code>quit</code> ends the loop, and the <code>finally</code> block in Step 11 cleans up.</p>
+</section>
+
+<!-- ============ STEP 6 ============ -->
+<section class="card">
+  <h2><span class="step-no">6</span> Start a fresh history for each question</h2>
+  <span class="where">agent_fun.py:96</span>
+  <pre class="src">history = base_history + [{"role": "user", "content": user}]</pre>
+  <p>Every question starts from the same system prompt, so earlier questions do not fill the small model's context. Tool results from this question are appended to <code>history</code> and discarded when the next question starts.</p>
+</section>
+
+<!-- ============ STEP 7 ============ -->
+<section class="card">
+  <h2><span class="step-no">7</span> Ask the model for a JSON decision</h2>
+  <span class="where">agent_fun.py:99-104 &nbsp;|&nbsp; agent_fun.py:51-65 &nbsp;|&nbsp; agent_fun.py:26-35</span>
+  <p>The controller allows at most 8 model or tool steps per question.</p>
+  <pre class="src">for _ in range(8):
+    try:
+        decision = llm_json(history)
+    except Exception as exc:
+        print(f"\nAgent error: Ollama could not generate a response: {exc}")
+        break</pre>
+
+  <h3>Calling Ollama</h3>
+  <pre class="src">def llm_json(messages: List[Dict[str, str]]) -> Dict[str, Any]:
+    resp = chat(model="mistral:7b", messages=messages,
+                format="json", options=MODEL_OPTIONS)</pre>
+  <p><code>format="json"</code> asks Ollama to constrain its output to JSON. An Ollama error is caught by the <code>try</code> above, which ends the current question.</p>
+
+  <h3>Cleaning the reply</h3>
+  <pre class="src">    cleaned = text.strip()
+    if cleaned.startswith("```"):
+        lines = cleaned.splitlines()
+        cleaned = "\n".join(lines[1:-1]).strip()
+
+    try:
+        value = json.loads(cleaned)
+    except json.JSONDecodeError:</pre>
+  <p>The function strips Markdown code fences if present, then tries normal JSON parsing. If that fails, the fallback scans for each <code>{</code>, tries to decode an object from that point, and keeps the first valid one. This handles replies with a short sentence before the JSON.</p>
+
+  <h3>Repairing a bad reply</h3>
+  <pre class="src">        fix = chat(model="mistral:7b",
+                   messages=[{"role": "system", "content": SYSTEM +
+                              " Return ONLY valid JSON with no Markdown or explanation."},
+                             {"role": "user", "content": txt}],
+                   format="json",
+                   options={**MODEL_OPTIONS, "temperature": 0})
+        return parse_json_response(fix["message"]["content"])</pre>
+  <p>If <code>parse_json_response</code> still raises <code>ValueError</code>, the broken text is sent back with a stricter instruction and <code>temperature</code> set to 0.</p>
+</section>
+
+<!-- ============ STEP 8 ============ -->
+<section class="card">
+  <h2><span class="step-no">8</span> Either run a tool or finish</h2>
+  <span class="where">agent_fun.py:105-143</span>
+
+  <h3>Branch A: final answer</h3>
+  <pre class="src">if decision.get("action") == "final":
+    answer = decision.get("answer","")</pre>
+  <p>The answer goes to the reflection step in Step 10.</p>
+
+  <h3>Branch B: tool request</h3>
+  <pre class="src">tname = decision.get("action")
+args = decision.get("args", {})
+if tname not in tool_index:
+    history.append({
+        "role":"user",
+        "content": f"Unknown tool {tname!r}. Use one of: {', '.join(tool_index)}.",
+    })
+    continue
+
+result = await session.call_tool(tname, args)</pre>
+  <p>An unknown name is not sent to the server. The model is told the valid names and the loop continues. A valid name is sent over MCP with <code>call_tool</code>.</p>
+
+  <h3>Example decision</h3>
+  <p>For <em>"What's the weather in New York?"</em>, the model might return (illustrative):</p>
+  <pre>{"action": "get_weather", "args": {"latitude": 40.7128, "longitude": -74.0060}}</pre>
+
+  <h3>What the server does</h3>
+  <p>The server runs <code>get_weather</code>. The request is sent to Open-Meteo with a 20-second timeout, and HTTP errors raise an exception:</p>
+  <pre class="src">    r = requests.get(url, params=params, timeout=20)
+    r.raise_for_status()
+    return r.json().get("current", {})</pre>
+
+  <h3>Feeding the result back</h3>
+  <pre class="src">payload = result.content[0].text if result.content else result.model_dump_json()
+history.append({
+    "role": "user",
+    "content": f"Tool result from {tname}: {payload}\n"
+               "Choose the next required tool or return the final answer.",
+})</pre>
+  <p>The tool output becomes part of the conversation. The loop returns to Step 7, and the model decides whether to call another tool or answer.</p>
+</section>
+
+<!-- ============ STEP 9 ============ -->
+<section class="card">
+  <h2><span class="step-no">9</span> Stop at the step limit</h2>
+  <span class="where">agent_fun.py:144-145</span>
+  <pre class="src">else:
+    print("\nAgent stopped after the maximum number of tool steps.")</pre>
+  <p>This <code>else</code> belongs to the <code>for</code> loop. It runs only when all 8 iterations finish without a <code>break</code>, which means the model never produced a final answer.</p>
+</section>
+
+<!-- ============ STEP 10 ============ -->
+<section class="card">
+  <h2><span class="step-no">10</span> Reflect on the answer and print it</h2>
+  <span class="where">agent_fun.py:107-126</span>
+  <pre class="src">                    try:
+                        reflect = chat(
+                            model="mistral:7b",
+                            messages=[
+                                {"role": "system", "content":
+                                 "Check the answer for factual or formatting mistakes. "
+                                 "If it is fine, reply exactly 'looks good'. Otherwise "
+                                 "return only corrected prose; do not invent tools, APIs, or JSON."},
+                                {"role": "user", "content": answer},
+                            ],
+                            options={**MODEL_OPTIONS, "temperature": 0},
+                        )
+                        reflection = reflect["message"]["content"].strip()
+                        if reflection.lower() != "looks good" and reflection:
+                            answer = reflection
+                    except Exception as exc:
+                        print(f"\nReflection skipped: {exc}")
+                    print("\nAgent:", answer)
+                    break</pre>
+  <p>The same model reviews its own answer at temperature 0. If the reply is exactly <code>looks good</code>, the original answer is kept. Any other non-empty reply replaces it. If the review call fails, the original answer is printed. <code>break</code> then ends the step loop.</p>
+  <div class="warn"><strong>Watch out:</strong> the comparison is exact. A reply of <code>Looks good.</code> with a period is not treated as approval, so the answer is replaced with that text. See the issues table.</div>
+</section>
+
+<!-- ============ STEP 11 ============ -->
+<section class="card">
+  <h2><span class="step-no">11</span> Shut down cleanly</h2>
+  <span class="where">agent_fun.py:146-147</span>
+  <p>When the input loop ends, the <code>finally</code> block closes the MCP session and the child server process:</p>
+  <pre class="src">    finally:
+        await exit_stack.aclose()</pre>
+</section>
+
+<!-- ============ FULL CYCLE ============ -->
+<section class="card">
+  <h2>Full example cycle</h2>
+  <p>Question: <em>"Plan a cozy Saturday in New York at (40.7128, -74.0060). Include weather, 2 mystery books, one joke, and a dog pic."</em> The values below are illustrative, not captured output.</p>
+  <ol class="timeline">
+    <li><strong>1.</strong> Step 6 builds <code>history</code> from the system prompt and your question.</li>
+    <li><strong>2.</strong> Step 7 sends it to Ollama, which returns <code>{"action":"get_weather", ...}</code>.</li>
+    <li><strong>3.</strong> Step 8 calls <code>get_weather</code> on the server and appends the result.</li>
+    <li><strong>4.</strong> The model returns <code>{"action":"book_recs","args":{"topic":"mystery","limit":2}}</code>, then <code>random_joke</code>, then <code>random_dog</code>. Each result is appended.</li>
+    <li><strong>5.</strong> The model returns <code>{"action":"final","answer":"..."}</code>. Step 10 reviews it and prints it.</li>
+  </ol>
+  <div class="tip">That is five model steps, within the limit of eight.</div>
+</section>
+
+<!-- ============ COMPONENTS ============ -->
+<section class="card">
+  <h2>Components and interfaces</h2>
+  <table>
+    <tr><th>Name</th><th>Where</th><th>Input</th><th>Output</th><th>External service</th></tr>
+    <tr><td><code>main</code></td><td>agent_fun.py:67</td><td>command-line argument (optional)</td><td>interactive chat session</td><td>none directly</td></tr>
+    <tr><td><code>llm_json</code></td><td>agent_fun.py:51</td><td>message list</td><td>dict parsed from JSON</td><td>Ollama, <code>mistral:7b</code></td></tr>
+    <tr><td><code>parse_json_response</code></td><td>agent_fun.py:24</td><td>raw model text</td><td>dict, or <code>ValueError</code></td><td>none</td></tr>
+    <tr><td><code>get_weather</code></td><td>server_fun.py:10</td><td>latitude, longitude</td><td><code>current</code> object</td><td>Open-Meteo</td></tr>
+    <tr><td><code>book_recs</code></td><td>server_fun.py:25</td><td>topic, limit</td><td>title, author, year, work key</td><td>Open Library</td></tr>
+    <tr><td><code>random_joke</code></td><td>server_fun.py:43</td><td>none</td><td><code>{"joke": ...}</code></td><td>JokeAPI</td></tr>
+    <tr><td><code>random_dog</code></td><td>server_fun.py:52</td><td>none</td><td>API JSON with image URL</td><td>Dog CEO</td></tr>
+    <tr><td><code>trivia</code></td><td>server_fun.py:60</td><td>none</td><td>one question with its answer</td><td>Open Trivia DB</td></tr>
+  </table>
+</section>
+
+<!-- ============ IMPROVEMENTS ============ -->
+<section class="card">
+  <h2>Things to improve</h2>
+  <table>
+    <tr><th>Location</th><th>What goes wrong</th><th>Suggested fix</th></tr>
+    <tr>
+      <td><code>agent_fun.py:121</code></td>
+      <td>The reflection check compares the exact string <code>looks good</code>. A reply such as <code>Looks good.</code> replaces the answer. <em>Confirmed by reading the code; not reproduced with the model.</em></td>
+      <td>Strip punctuation before comparing, or check whether the reply starts with <code>looks good</code>.</td>
+    </tr>
+    <tr>
+      <td><code>agent_fun.py:52, 109</code> and <code>server_fun.py:19</code></td>
+      <td>Ollama and <code>requests</code> calls are synchronous inside <code>async</code> code, so they block the event loop. This is harmless for one terminal user.</td>
+      <td>Use async clients if the app ever serves several users at once.</td>
+    </tr>
+    <tr>
+      <td><code>agent_fun.py:137</code></td>
+      <td>Model-supplied <code>args</code> are passed to the server without checking types or required fields.</td>
+      <td>Validate arguments against each tool's schema, or report the error to the model.</td>
+    </tr>
+    <tr>
+      <td><code>server_fun.py:3</code></td>
+      <td><code>Optional</code> is imported and never used.</td>
+      <td>Remove it from the import.</td>
+    </tr>
+  </table>
+</section>
+
+<!-- ============ NOT COVERED ============ -->
+<section class="card">
+  <h2>Not covered</h2>
+  <ul>
+    <li>Internals of the <code>mcp</code> library (for example, how <code>MCPServer</code> and <code>stdio_client</code> work). The file <code>.venv/Lib/site-packages/mcp/server/mcpserver/server.py</code> was not read.</li>
+    <li>Live behavior: the program was not run, so the model's real replies and the external APIs' responses were not observed.</li>
+    <li>Ollama's handling of <code>format="json"</code>, which is assumed from the library's documented behavior.</li>
+  </ul>
+</section>
+
+</main>
+
+<footer>
+  Generated from agent_fun.py and server_fun.py using flow_doc_prompt.md
+</footer>
+
+</body>
+</html>
